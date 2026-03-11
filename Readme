@@ -1,0 +1,226 @@
+# 🔭 Observability Stack on Kind
+
+A complete local Kubernetes observability stack using **Kind**, featuring application log generation, metrics collection, and full visualization through Prometheus and Grafana.
+
+---
+
+## 📦 Stack Overview
+
+| Component | Purpose | Namespace |
+|---|---|---|
+| `log-app-1` | Random log generator app | `app` |
+| `log-app-2` | Random log generator app | `app` |
+| `Prometheus` | Metrics collection & querying | `monitoring` |
+| `Grafana` | Metrics & logs visualization | `monitoring` |
+| `Loki` | Log aggregation backend | `monitoring` |
+| `Promtail` | Log collector (DaemonSet) | `monitoring` |
+| `Node Exporter` | Host/node metrics (DaemonSet) | `monitoring` |
+
+---
+
+## 📁 Folder Structure
+
+```
+observability-stack/
+├── app/
+│   ├── namespace.yaml          # app namespace
+│   ├── app1-deployment.yaml    # log-app-1 deployment
+│   └── app2-deployment.yaml    # log-app-2 deployment
+└── monitoring/
+    ├── namespace.yaml
+    ├── prometheus/
+    │   └── deployment.yaml     # Prometheus + RBAC + ConfigMap + Service
+    ├── grafana/
+    │   └── deployment.yaml     # Grafana + datasources ConfigMap + Service
+    ├── node-exporter/
+    │   └── daemonset.yaml      # Node Exporter DaemonSet + Service
+    └── loki-promtail/
+        ├── loki.yaml           # Loki deployment + ConfigMap + Service
+        └── promtail.yaml       # Promtail DaemonSet + RBAC + ConfigMap
+```
+
+---
+
+## ✅ Prerequisites
+
+Make sure you have these installed on your system:
+
+- [Docker](https://docs.docker.com/get-docker/)
+- [kind](https://kind.sigs.k8s.io/docs/user/quick-start/#installation)
+- [kubectl](https://kubernetes.io/docs/tasks/tools/)
+
+---
+
+## 🚀 Quick Start
+
+### 1. Create a Kind Cluster
+
+```bash
+kind create cluster --name dev-cluster
+```
+
+### 2. Clone the Repository
+
+```bash
+git clone https://github.com/sukanya74/observability-stack.git
+cd observability-stack
+```
+
+### 3. Deploy Everything
+
+```bash
+# Namespaces first
+kubectl apply -f app/namespace.yaml
+kubectl apply -f monitoring/namespace.yaml
+
+# Apps
+kubectl apply -f app/
+
+# Monitoring stack
+kubectl apply -f monitoring/prometheus/
+kubectl apply -f monitoring/node-exporter/
+kubectl apply -f monitoring/loki-promtail/
+kubectl apply -f monitoring/grafana/
+```
+
+### 4. Verify All Pods Are Running
+
+```bash
+kubectl get pods -n app
+kubectl get pods -n monitoring
+```
+
+Expected output:
+```
+# app namespace
+log-app-1-xxx   1/1   Running
+log-app-2-xxx   1/1   Running
+
+# monitoring namespace
+grafana-xxx         1/1   Running
+loki-xxx            1/1   Running
+node-exporter-xxx   1/1   Running (x3 nodes)
+prometheus-xxx      1/1   Running
+promtail-xxx        1/1   Running (x3 nodes)
+```
+
+### 5. Fix Loki Permissions (Kind-specific)
+
+```bash
+kubectl patch deployment loki -n monitoring --patch \
+  '{"spec":{"template":{"spec":{"securityContext":{"runAsUser":0,"fsGroup":0}}}}}'
+```
+
+### 6. Access the UIs
+
+Run port-forwards in the background:
+
+```bash
+kubectl port-forward svc/prometheus -n monitoring 9090:9090 > /dev/null 2>&1 &
+kubectl port-forward svc/grafana -n monitoring 3000:3000 > /dev/null 2>&1 &
+```
+
+| UI | URL | Credentials |
+|---|---|---|
+| Grafana | http://localhost:3000 | `admin` / `admin` |
+| Prometheus | http://localhost:9090 | — |
+
+---
+
+## 📊 Querying Metrics in Prometheus
+
+Open http://localhost:9090 and try these queries:
+
+```promql
+# CPU usage per node
+rate(node_cpu_seconds_total{mode!="idle"}[5m])
+
+# Available memory
+node_memory_MemAvailable_bytes
+
+# Container restarts
+kube_pod_container_status_restarts_total
+
+# Running pods
+count(kube_pod_info)
+```
+
+---
+
+## 📋 Querying Logs in Grafana
+
+1. Go to **http://localhost:3000**
+2. Navigate to **Explore**
+3. Select **Loki** datasource
+4. Use these queries:
+
+```logql
+# All app logs
+{namespace="app"}
+
+# Only log-app-1
+{namespace="app", pod=~"log-app-1.*"}
+
+# Only ERROR logs
+{namespace="app"} |= "ERROR"
+
+# Filter by team label
+{namespace="app", team="backend"}
+
+# Search for specific message
+{namespace="app"} |= "Payment processed"
+```
+
+---
+
+## 🏷️ Labels
+
+### Namespace Labels
+| Namespace | Labels |
+|---|---|
+| `app` | `environment=dev`, `team=backend` |
+| `monitoring` | `environment=dev`, `team=platform` |
+
+### Pod Labels (app namespace)
+| Label | Value |
+|---|---|
+| `environment` | `dev` |
+| `team` | `backend` |
+| `version` | `v1` |
+
+---
+
+## 📈 Grafana Dashboards
+
+Import these community dashboards by ID (**Dashboards → Import**):
+
+| Dashboard | ID | Description |
+|---|---|---|
+| Node Exporter Full | `1860` | Complete node metrics |
+| Kubernetes Cluster | `7249` | Cluster overview |
+| Loki Logs | `13639` | Log visualization |
+
+---
+
+## 🧹 Cleanup
+
+```bash
+# Delete all resources
+kubectl delete namespace app
+kubectl delete namespace monitoring
+
+# Delete the kind cluster
+kind delete cluster --name dev-cluster
+```
+
+---
+
+## 🛠️ Troubleshooting
+
+| Issue | Fix |
+|---|---|
+| Loki CrashLoopBackOff | Apply securityContext patch (step 5 above) |
+| Port already in use | `kill $(lsof -t -i:3000)` then re-run port-forward |
+| Grafana login fails | `kubectl delete pod -n monitoring -l app=grafana` |
+| No logs in Loki | Wait 2 min for Promtail to discover pods |
+| Too many outstanding requests | `kubectl rollout restart deployment/loki -n monitoring` |
